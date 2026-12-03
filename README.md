@@ -2,6 +2,31 @@
 
 A community resource-sharing application. Members can list items, discover resources, request a loan, and manage requests through return. Data is stored in SQLite on disk.
 
+## Project structure
+
+```text
+frontend/
+  index.html              HTML shell
+  styles/main.css         Visual design and responsive layout
+  js/app.js               Browser startup, navigation and account header
+  js/api.js               HTTP requests to the backend
+  js/state.js             Shared user and dashboard state
+  js/ui.js, js/items.js   Shared UI helpers and item cards
+  js/pages/               Explore, authentication, item and dashboard screens
+backend/
+  server.js               Starts the HTTP server
+  app.js                  Dispatches requests and serves frontend assets
+  database.js             SQLite connection, schema and queries
+  middleware/http.js      JSON responses, input parsing and errors
+  middleware/auth.js      Password hashing, sessions and authentication checks
+  routes/auth.js          Registration, login and logout endpoints
+  routes/items.js         Listings, availability and borrowing requests
+  routes/requests.js      Dashboard and request decisions
+test/                     End-to-end API workflow tests
+```
+
+The browser calls the backend's `/api` endpoints. The backend validates each action and reads or writes SQLite; it also serves the frontend assets, so both run on the same port. Authentication and HTTP helpers are explicitly called by route handlers; this project uses Node's built-in HTTP server rather than an Express middleware pipeline.
+
 ## Run locally
 
 Install Node.js 22.13 or newer (Node 24 LTS is recommended). No npm dependencies or separate database are required.
