@@ -8,7 +8,7 @@ const dir = mkdtempSync(join(tmpdir(), "commonplace-test-"));
 const port = 18000 + Math.floor(Math.random() * 10000);
 const server = spawn(process.execPath, ["backend/server.js"], {
   env: { ...process.env, PORT: String(port), DATA_DIR: dir },
-  stdio: "pipe",
+  stdio: ["ignore", "pipe", "inherit"],
 });
 after(() => {
   server.kill();
