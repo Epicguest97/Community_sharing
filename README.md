@@ -50,6 +50,8 @@ The server initializes the SQLite tables and partial indexes on startup. It pres
 
 For a later EC2 deployment, build with development dependencies installed, run Node as a managed service behind an HTTPS reverse proxy, set `COOKIE_SECURE=true`, and use a persistent data directory. This is a single-community prototype: it does not verify community membership, send notifications, provide password recovery, or include production-grade rate limiting. Users coordinate handoff outside the app.
 
+The Vercel configuration publishes the React build from `frontend/dist` only. It does not deploy the Node server or SQLite database: authentication, listings, and borrowing require a separately hosted API routed under `/api`. For the complete application, run the Node server and a persistent SQLite volume together, such as on EC2.
+
 ## Tests
 
 Run `npm test` for the API workflow tests. Tests use a temporary database and a separate local port.
