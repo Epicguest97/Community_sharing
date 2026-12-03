@@ -4,10 +4,23 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "postinstall": "prisma generate",
+    "build": "vite build",
+    "dev:frontend": "vite",
+    "prestart": "npm run build",
     "start": "node backend/server.js",
     "test": "node --test"
   },
   "engines": {
     "node": ">=22.13"
+  },
+  "dependencies": {
+    "@prisma/client": "^6.19.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "prisma": "^6.19.3",
+    "vite": "^8.4.1"
   }
 }

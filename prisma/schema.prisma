@@ -1,0 +1,55 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id         Int       @id @default(autoincrement())
+  name       String
+  email      String    @unique
+  password   String
+  created_at String    @default(dbgenerated("CURRENT_TIMESTAMP"))
+  sessions   Session[]
+  items      Item[]
+  requests   Request[]
+  @@map("users")
+}
+model Session {
+  token      String @id
+  user_id    Int
+  expires_at BigInt
+  user       User   @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  @@map("sessions")
+}
+model Item {
+  id          Int       @id @default(autoincrement())
+  owner_id    Int
+  title       String
+  category    String
+  description String
+  condition   String
+  location    String
+  image_url   String    @default("")
+  available   Int       @default(1)
+  created_at  String    @default(dbgenerated("CURRENT_TIMESTAMP"))
+  owner       User      @relation(fields: [owner_id], references: [id])
+  requests    Request[]
+  @@map("items")
+}
+model Request {
+  id          Int    @id @default(autoincrement())
+  item_id     Int
+  borrower_id Int
+  start_date  String
+  end_date    String
+  message     String @default("")
+  status      String @default("pending")
+  created_at  String @default(dbgenerated("CURRENT_TIMESTAMP"))
+  item        Item   @relation(fields: [item_id], references: [id])
+  borrower    User   @relation(fields: [borrower_id], references: [id])
+  @@map("requests")
+}

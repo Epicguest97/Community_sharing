@@ -1,4 +1,4 @@
-import { get, run } from "../database.js";
+import { prisma } from "../database.js";
 import { send, fail, clean, body } from "../middleware/http.js";
 import {
   userFor,
@@ -6,12 +6,13 @@ import {
   verify,
   setSession,
   hashToken,
+  sessionToken,
 } from "../middleware/auth.js";
 export async function handleAuth(req, res, url) {
   const path = url.pathname,
     method = req.method;
   if (path === "/api/me" && method === "GET")
-    return send(res, 200, { user: userFor(req) });
+    return send(res, 200, { user: await userFor(req) });
   if (path === "/api/register" && method === "POST") {
     const b = await body(req),
       name = clean(b.name, 80),
@@ -25,40 +26,42 @@ export async function handleAuth(req, res, url) {
       password.length > 128
     )
       fail(400, "Enter a name, valid email, and password of 8–128 characters.");
-    if (get("SELECT id FROM users WHERE email=?", email))
+    if (await prisma.user.findUnique({ where: { email } }))
       fail(409, "An account with this email already exists.");
-    const id = Number(
-      run(
-        "INSERT INTO users (name,email,password) VALUES (?,?,?)",
-        name,
-        email,
-        passwordHash(password),
-      ).lastInsertRowid,
-    );
-    setSession(res, id);
-    return send(res, 201, { user: { id, name, email } });
+    let user;
+    try {
+      user = await prisma.user.create({
+        data: { name, email, password: passwordHash(password) },
+        select: { id: true, name: true, email: true },
+      });
+    } catch (error) {
+      if (error.code === "P2002")
+        fail(409, "An account with this email already exists.");
+      throw error;
+    }
+    await setSession(res, user.id);
+    return send(res, 201, { user });
   }
   if (path === "/api/login" && method === "POST") {
     const b = await body(req),
       email = clean(b.email, 254).toLowerCase();
-    const u = get("SELECT * FROM users WHERE email=?", email);
+    const user = await prisma.user.findUnique({ where: { email } });
     if (
-      !u ||
+      !user ||
       typeof b.password !== "string" ||
       b.password.length > 128 ||
-      !verify(b.password, u.password)
+      !verify(b.password, user.password)
     )
       fail(401, "Incorrect email or password.");
-    setSession(res, u.id);
-    return send(res, 200, { user: { id: u.id, name: u.name, email: u.email } });
+    await setSession(res, user.id);
+    return send(res, 200, {
+      user: { id: user.id, name: user.name, email: user.email },
+    });
   }
   if (path === "/api/logout" && method === "POST") {
-    const token = (req.headers.cookie || "")
-      .split(";")
-      .map((x) => x.trim())
-      .find((x) => x.startsWith("session="))
-      ?.slice(8);
-    if (token) run("DELETE FROM sessions WHERE token=?", hashToken(token));
+    const token = sessionToken(req);
+    if (token)
+      await prisma.session.deleteMany({ where: { token: hashToken(token) } });
     res.setHeader(
       "Set-Cookie",
       "session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0",
