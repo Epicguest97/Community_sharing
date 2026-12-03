@@ -1,23 +1,24 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-const dir = mkdtempSync(join(tmpdir(), "commonplace-test-"));
+import { createTestDatabase } from "./database-fixture.js";
+const database = createTestDatabase();
 const port = 18000 + Math.floor(Math.random() * 10000);
 const server = spawn(process.execPath, ["backend/server.js"], {
-  env: { ...process.env, PORT: String(port), DATA_DIR: dir },
+  env: { ...process.env, PORT: String(port), DATABASE_URL: database.url },
   stdio: ["ignore", "pipe", "inherit"],
 });
-after(() => {
-  server.kill();
-  rmSync(dir, { recursive: true, force: true });
+after(async () => {
+  if (server.exitCode === null) {
+    server.kill();
+    await new Promise(resolve => server.once("exit", resolve));
+  }
+  await database.cleanup();
 });
 const ready = new Promise((resolve, reject) => {
   server.stdout.on("data", resolve);
   server.on("error", reject);
-  server.on("exit", (code) => reject(Error("Server exited " + code)));
+  server.on("exit", code => reject(Error("Server exited " + code)));
 });
 async function req(path, method = "GET", data, cookie) {
   const r = await fetch(`http://localhost:${port}/api${path}`, {
@@ -213,4 +214,21 @@ test("image URLs and owner availability control requests and approvals", async (
   );
   await req(`/requests/${pending.id}/return`, "POST", {}, owner.cookie);
   assert.equal((await req(`/items/${id}`)).body.item.available, 0);
+});
+test('competing approvals allow only one active loan', async () => {
+  await ready;
+  const owner = await req('/register', 'POST', { name: 'Race owner', email: 'raceowner@example.com', password: 'password1' });
+  const one = await req('/register', 'POST', { name: 'Borrower one', email: 'raceone@example.com', password: 'password1' });
+  const two = await req('/register', 'POST', { name: 'Borrower two', email: 'racetwo@example.com', password: 'password1' });
+  const item = await req('/items', 'POST', { title: 'Power Drill', category: 'Tools', condition: 'Good', description: 'A useful power drill for the community.', location: 'Campus' }, owner.cookie);
+  const id = item.body.item.id;
+  const dates = { start_date: '2099-01-01', end_date: '2099-01-02' };
+  assert.equal((await req(`/items/${id}/requests`, 'POST', dates, one.cookie)).status, 201);
+  assert.equal((await req(`/items/${id}/requests`, 'POST', dates, two.cookie)).status, 201);
+  const requests = (await req('/dashboard', 'GET', null, owner.cookie)).body.incoming;
+  const results = await Promise.all(requests.map(r => req(`/requests/${r.id}/accept`, 'POST', {}, owner.cookie)));
+  assert.deepEqual(results.map(r => r.status).sort(), [200, 409]);
+  assert.equal((await req('/dashboard', 'GET', null, owner.cookie)).body.incoming.filter(r => r.status === 'accepted').length, 1);
+  const search = await req('/items?q=power%20drill&category=Tools');
+  assert.ok(search.body.items.some(i => i.id === id));
 });

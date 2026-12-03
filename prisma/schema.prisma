@@ -3,7 +3,7 @@ generator client {
 }
 
 datasource db {
-  provider = "sqlite"
+  provider = "postgresql"
   url      = env("DATABASE_URL")
 }
 
@@ -12,7 +12,7 @@ model User {
   name       String
   email      String    @unique
   password   String
-  created_at String    @default(dbgenerated("CURRENT_TIMESTAMP"))
+  created_at String    @default(dbgenerated("CURRENT_TIMESTAMP::text"))
   sessions   Session[]
   items      Item[]
   requests   Request[]
@@ -35,7 +35,7 @@ model Item {
   location    String
   image_url   String    @default("")
   available   Int       @default(1)
-  created_at  String    @default(dbgenerated("CURRENT_TIMESTAMP"))
+  created_at  String    @default(dbgenerated("CURRENT_TIMESTAMP::text"))
   owner       User      @relation(fields: [owner_id], references: [id])
   requests    Request[]
   @@map("items")
@@ -48,7 +48,7 @@ model Request {
   end_date    String
   message     String @default("")
   status      String @default("pending")
-  created_at  String @default(dbgenerated("CURRENT_TIMESTAMP"))
+  created_at  String @default(dbgenerated("CURRENT_TIMESTAMP::text"))
   item        Item   @relation(fields: [item_id], references: [id])
   borrower    User   @relation(fields: [borrower_id], references: [id])
   @@map("requests")

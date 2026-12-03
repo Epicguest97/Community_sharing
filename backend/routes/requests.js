@@ -52,11 +52,13 @@ export async function handleRequests(req, res, url) {
       action = match[2];
     try {
       await prisma.$transaction(async (tx) => {
-        const r = await tx.request.findUnique({
+        let r = await tx.request.findUnique({
           where: { id },
           include: { item: true },
         });
         if (!r) fail(404, "Request not found.");
+        await tx.$queryRaw`SELECT id FROM items WHERE id = ${r.item_id} FOR UPDATE`;
+        r = await tx.request.findUnique({ where: { id }, include: { item: true } });
         if (
           action === "cancel"
             ? r.borrower_id !== user.id

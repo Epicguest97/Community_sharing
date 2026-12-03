@@ -28,8 +28,8 @@ export async function handleItems(req, res, url) {
       where: {
         ...(category ? { category } : {}),
         OR: [
-          { title: { contains: search } },
-          { description: { contains: search } },
+          { title: { contains: search, mode: "insensitive" } },
+          { description: { contains: search, mode: "insensitive" } },
         ],
       },
       include: itemInclude,
@@ -90,19 +90,20 @@ export async function handleItems(req, res, url) {
   }
   match = path.match(/^\/api\/items\/(\d+)\/availability$/);
   if (match && method === "POST") {
-    const user = await requireUser(req),
-      item = await findItem(Number(match[1]));
-    if (!item) fail(404, "Item not found.");
-    if (item.owner_id !== user.id)
-      fail(403, "Only the owner can change availability.");
+    const user = await requireUser(req);
     const b = await body(req);
     if (typeof b.available !== "boolean")
       fail(400, "Choose a valid availability.");
-    await prisma.item.update({
-      where: { id: item.id },
-      data: { available: Number(b.available) },
+    const item = await prisma.$transaction(async tx => {
+      const id = Number(match[1]);
+      await tx.$queryRaw`SELECT id FROM items WHERE id = ${id} FOR UPDATE`;
+      const current = await findItem(id, tx);
+      if (!current) fail(404, "Item not found.");
+      if (current.owner_id !== user.id) fail(403, "Only the owner can change availability.");
+      await tx.item.update({ where: { id }, data: { available: Number(b.available) } });
+      return findItem(id, tx);
     });
-    return send(res, 200, { item: await findItem(item.id) });
+    return send(res, 200, { item });
   }
   match = path.match(/^\/api\/items\/(\d+)\/requests$/);
   if (match && method === "POST") {
@@ -119,7 +120,9 @@ export async function handleItems(req, res, url) {
       );
     try {
       await prisma.$transaction(async (tx) => {
-        const item = await findItem(Number(match[1]), tx);
+        const id = Number(match[1]);
+        await tx.$queryRaw`SELECT id FROM items WHERE id = ${id} FOR UPDATE`;
+        const item = await findItem(id, tx);
         if (!item) fail(404, "Item not found.");
         if (item.owner_id === user.id)
           fail(400, "You cannot request your own item.");

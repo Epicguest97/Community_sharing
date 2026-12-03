@@ -1,57 +1,54 @@
 # Commonplace
 
-A community resource-sharing application. Members list items, search the community shelf, request a loan, and manage requests through return.
+A community resource-sharing application built with React, a Node.js HTTP API, Prisma, and PostgreSQL. Members list items, search for resources, request loans, and manage requests through return.
 
-## Stack and architecture
+## Structure
 
-- **Frontend:** React components built with Vite. The frontend calls the backend's `/api` endpoints.
-- **Backend:** Node.js HTTP server with separate route handlers and authentication helpers.
-- **Storage:** SQLite, accessed by Prisma Client. The Prisma data model is in `prisma/schema.prisma`.
+- `frontend/src/`: React screens, components, and API client.
+- `backend/`: HTTP routing, authentication, and Prisma database access.
+- `prisma/schema.prisma` and `prisma/migrations/`: PostgreSQL schema and migrations.
+- `scripts/import-sqlite.js`: one-time import from a stopped application's SQLite backup.
+- `test/`: PostgreSQL integration tests and an SQLite import test.
 
-```text
-frontend/src/
-  main.jsx                 Application shell, navigation and session state
-  api.js                   HTTP requests to the backend
-  components/Items.jsx     Reusable item cards and images
-  pages/                   Explore, authentication, listing, detail and dashboard screens
-frontend/styles/           Responsive CSS
-backend/
-  server.js                Database initialization and server startup
-  app.js                   HTTP routing and serving the built React app
-  database.js              Prisma client, schema bootstrap and item queries
-  middleware/              Authentication and HTTP helpers
-  routes/                  Authentication, items and borrowing endpoints
-prisma/schema.prisma       Prisma models mapped to the SQLite tables
-test/                      API workflow tests
-```
+## Local development
 
-## Run locally
-
-Use Node.js 22.13 or newer (Node 24 LTS is recommended). Install dependencies and start the application:
+Install Node.js 22.13 or newer and provision a local PostgreSQL database. Use a dedicated development database, then configure the connection:
 
 ```sh
-npm install
+npm ci
+cp .env.example .env
+# Edit .env with the development PostgreSQL URL. Do not commit credentials.
+npm run db:migrate
 npm start
 ```
 
-`npm install` generates the Prisma client. `npm start` builds the React frontend and serves it with the backend at http://localhost:3000. To develop the frontend with hot reload, run `npm start` in one terminal and `npm run dev:frontend` in another; Vite proxies API requests to port 3000.
+`npm ci` generates Prisma Client; `db:migrate` applies the versioned schema; `npm start` builds and serves React with the API at http://localhost:3000. Prisma CLI reads `.env`; the Node start command also loads it. Existing environment variables take precedence over `.env`. For frontend hot reload run `npm run dev:frontend` in a second terminal; Vite proxies `/api` to port 3000.
 
-Create two accounts to demonstrate the full workflow: list an item with one account, request it with the other, then sign back in as the owner to accept and mark it returned. Pending requests for the same item are declined when one is accepted. Dates are indicative; an accepted item remains unavailable until marked returned.
+## Deploy with EC2 and RDS PostgreSQL
 
-Listings can include an optional HTTP or HTTPS image URL; a category icon is shown if the image is missing or fails to load. Owners can set availability when listing an item and change it from the item detail page. Unavailable items cannot receive requests or have pending requests accepted. Pending requests remain pending while availability is paused. An active loan also blocks requests until returned, independently of the owner's setting.
+The PostgreSQL version does not use `DATA_DIR` at runtime. Migrating this project to RDS is a deliberate cutover: the previous SQLite file is not used by PostgreSQL and is never removed by this project.
 
-The server initializes the SQLite tables and partial indexes on startup. It preserves existing application data and upgrades older databases, including the session expiry column needed by Prisma. The schema bootstrap is specific to this prototype; it is not a Prisma Migrate history. Back up the database before a deployment or upgrade.
+1. Create an RDS PostgreSQL database in the same region and VPC as EC2. Set **public access to No** and allow inbound TCP 5432 to the RDS security group only from the EC2 security group. Confirm outbound access from EC2 and verify costs before provisioning. Obtain the RDS endpoint and database name. Use the RDS endpoint hostname, not its changing IP address.
+2. On EC2, install project dependencies with `npm ci`. Install the AWS RDS CA bundle from AWS documentation at a readable absolute path. Create `.env` with `umask 077; cp .env.example .env; chmod 600 .env` and edit `DATABASE_URL` with the dedicated database username, URL-encoded password, RDS endpoint, port, and database name. Use `sslmode=verify-full` and the CA bundle path as shown in `.env.example`. Never commit this file or paste its contents into chat. Grant the migration user permission to create and modify its application schema; use a separate least-privilege runtime user where practical.
+3. **Back up the existing SQLite data and stop application writes before import.** Identify the correct PM2 application with `pm2 list`, then stop that application only. On EC2, create a consistent SQLite backup using `sqlite3 /home/ubuntu/Community_sharing/data/commonplace.sqlite ".backup '/home/ubuntu/commonplace-backup.sqlite'"` (install the `sqlite3` CLI first if needed). Keep the backup outside the repository, restrict its permissions, and verify it with `sqlite3 /home/ubuntu/commonplace-backup.sqlite 'PRAGMA integrity_check;'`. Stopping writes prevents changes from being missed during the copy.
+4. Apply the PostgreSQL schema using `npm run db:migrate`. For existing data, run `npm run db:import-sqlite -- /home/ubuntu/commonplace-backup.sqlite`. The import uses one transaction, preserves IDs, password hashes and sessions, advances ID sequences, and refuses a target with any existing application rows. A failed import is rolled back; retain the backup. If starting fresh, omit the import. Do not run the old SQLite-backed app or accept writes during the migration.
+5. Build with `npm run build`. Start the PostgreSQL backend with the `.env` loaded. For PM2 running the Node entry point directly, configure its Node arguments to include `--env-file=/home/ubuntu/Community_sharing/.env`; ensure it runs with working directory `/home/ubuntu/Community_sharing`. If PM2 runs `npm start`, the package start script loads `.env` itself. Ensure only one PM2 process owns port 3000. Set `COOKIE_SECURE=true` in the PM2 environment once serving through HTTPS. Save the PM2 process list, check logs, and test `/api/me`, login, listing creation, requests, approval and return before directing traffic to it.
+6. Back up the RDS database and rehearse restore. Retain the original SQLite backup until the migration is verified. If verification fails, stop the new backend and restore the previous application version and its SQLite database rather than attempting to merge divergent writes.
 
-## Configuration
+The app enforces a single active loan and a single pending request per borrower with PostgreSQL partial unique indexes, plus row locks when changing availability or making request decisions. Scheduled loan dates are informational: an accepted loan remains unavailable until returned.
 
-- `PORT`: HTTP port, default `3000`.
-- `DATA_DIR`: directory for the SQLite database, default `./data`. Keep this directory on persistent storage and back it up.
-- `COOKIE_SECURE=true`: set when serving over HTTPS; session cookies will only be sent securely.
-
-For a later EC2 deployment, build with development dependencies installed, run Node as a managed service behind an HTTPS reverse proxy, set `COOKIE_SECURE=true`, and use a persistent data directory. This is a single-community prototype: it does not verify community membership, send notifications, provide password recovery, or include production-grade rate limiting. Users coordinate handoff outside the app.
-
-The Vercel configuration publishes the React build from `frontend/dist` and proxies `/api` to `https://demand-backend.mehul.sbs`. It does not deploy the Node server or SQLite database: the configured EC2 backend and its HTTPS certificate must be running for authentication, listings, and borrowing to work.
+The Vercel configuration publishes `frontend/dist` and proxies `/api` to `https://demand-backend.mehul.sbs`. Vercel does not deploy the backend or database.
 
 ## Tests
 
-Run `npm test` for the API workflow tests. Tests use a temporary database and a separate local port.
+Use a disposable **local** PostgreSQL database, not production. Set `TEST_DATABASE_URL` to its connection URL and run `npm test`. Each test file applies migrations in a random isolated schema and drops that schema afterwards. Tests exercise the borrowing workflow, concurrent approvals, and import from an older SQLite schema. Example:
+
+```sh
+TEST_DATABASE_URL='postgresql://postgres:password@localhost:5432/commonplace_test' npm test
+```
+
+This prototype does not verify community membership, provide password recovery, send notifications, or include production-grade rate limiting.
+
+### Seed a fresh database
+
+After `npm run db:migrate`, set `SEED_OWNER_EMAIL`, `SEED_OWNER_NAME`, and a unique `SEED_OWNER_PASSWORD` (at least eight characters) in the private `.env` file, then run `npm run db:seed`. This creates an owner who can log in and four clearly labeled sample items. It never clears existing data, verifies the password if the owner already exists, and can be rerun without adding duplicate samples. Remove the seed password from `.env` after seeding. The sample owner can sign in to accept and return requests; register a second account to try borrowing.
