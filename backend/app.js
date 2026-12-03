@@ -1,24 +1,10 @@
 import http from "node:http";
-import { readFileSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 import { extname, join } from "node:path";
 import { handleAuth } from "./routes/auth.js";
 import { handleItems } from "./routes/items.js";
 import { handleRequests } from "./routes/requests.js";
 import { send } from "./middleware/http.js";
-// Expose only known frontend assets, rather than arbitrary filesystem paths.
-const assets = {
-  "/": "index.html",
-  "/js/app.js": "js/app.js",
-  "/js/api.js": "js/api.js",
-  "/js/ui.js": "js/ui.js",
-  "/js/state.js": "js/state.js",
-  "/js/items.js": "js/items.js",
-  "/js/pages/auth.js": "js/pages/auth.js",
-  "/js/pages/items.js": "js/pages/items.js",
-  "/js/pages/dashboard.js": "js/pages/dashboard.js",
-  "/js/pages/explore.js": "js/pages/explore.js",
-  "/styles/main.css": "styles/main.css",
-};
 export const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, "http://localhost");
@@ -36,8 +22,16 @@ export const server = http.createServer(async (req, res) => {
     }
     if (req.method !== "GET")
       return send(res, 405, { error: "Method not allowed." });
-    const file = assets[url.pathname];
-    if (!file) return send(res, 404, { error: "Not found." });
+    const file =
+      url.pathname === "/"
+        ? "index.html"
+        : /^\/assets\/[\w.-]+\.(js|css)$/.test(url.pathname)
+          ? url.pathname.slice(1)
+          : null;
+    if (!file || !existsSync(join("frontend", "dist", file)))
+      return send(res, 404, {
+        error: "Frontend not built or file not found. Run npm run build.",
+      });
     const mime = {
       ".html": "text/html",
       ".js": "text/javascript",
@@ -47,7 +41,7 @@ export const server = http.createServer(async (req, res) => {
       "Content-Type": `${mime}; charset=utf-8`,
       "X-Content-Type-Options": "nosniff",
     });
-    res.end(readFileSync(join("frontend", file)));
+    res.end(readFileSync(join("frontend", "dist", file)));
   } catch (error) {
     console.error(error.status ? error.message : error);
     if (!res.headersSent)
